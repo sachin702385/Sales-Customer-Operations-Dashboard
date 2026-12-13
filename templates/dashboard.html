@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sales & Customer Operations Performance Dashboard</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet" />
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet" />
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <style>
+    body { background-color: #f1f5f9; font-family: "Segoe UI", system-ui, sans-serif; color: #0f172a; }
+    .topbar { background: #0f172a; color: #fff; }
+    .kpi-card { background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 18px; box-shadow: 0 2px 10px rgba(15,23,42,0.04); }
+    .panel-card { background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 20px; box-shadow: 0 2px 10px rgba(15,23,42,0.04); }
+  </style>
+</head>
+<body>
+
+<nav class="navbar topbar py-3 mb-4">
+  <div class="container-fluid px-4">
+    <div>
+      <span class="badge bg-primary me-2">LIVE SQLITE + FLASK BI</span>
+      <span class="fw-bold fs-5">Sales &amp; Customer Operations Performance Dashboard</span>
+    </div>
+    <div class="d-flex flex-wrap gap-2">
+      <form method="POST" action="{{ url_for('trigger_etl') }}" class="d-inline">
+        <button type="submit" class="btn btn-sm btn-outline-info">
+          <i class="bi bi-arrow-repeat me-1"></i> Re-Run Excel ETL
+        </button>
+      </form>
+      <a href="{{ url_for('export_csv') }}" class="btn btn-sm btn-success">
+        <i class="bi bi-download me-1"></i> Export CSV
+      </a>
+      <a href="{{ url_for('api_kpis') }}" target="_blank" class="btn btn-sm btn-outline-light">
+        <i class="bi bi-braces me-1"></i> JSON API
+      </a>
+    </div>
+  </div>
+</nav>
+
+<div class="container-fluid px-4 pb-5">
+
+  {% with messages = get_flashed_messages(with_categories=true) %}
+    {% if messages %}
+      {% for cat, msg in messages %}
+        <div class="alert alert-{{ cat }} py-2 small">{{ msg }}</div>
+      {% endfor %}
+    {% endif %}
+  {% endwith %}
+
+  <!-- Drill-Down Filter Bar -->
+  <div class="panel-card mb-4">
+    <form method="GET" action="{{ url_for('dashboard') }}" class="row g-3 align-items-end">
+      <div class="col-md-3">
+        <label class="form-label small fw-bold">Filter by Region</label>
+        <select name="region" class="form-select form-select-sm">
+          {% for r in ['All', 'North', 'West', 'South', 'East'] %}
+            <option value="{{ r }}" {% if region == r %}selected{% endif %}>{{ r }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-md-3">
+        <label class="form-label small fw-bold">Filter by Customer Segment</label>
+        <select name="segment" class="form-select form-select-sm">
+          {% for s in ['All', 'Enterprise', 'SMB', 'Startup'] %}
+            <option value="{{ s }}" {% if segment == s %}selected{% endif %}>{{ s }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-md-3">
+        <button type="submit" class="btn btn-primary btn-sm fw-semibold px-3">Apply Drill-Down</button>
+        <a href="{{ url_for('dashboard') }}" class="btn btn-outline-secondary btn-sm">Reset</a>
+      </div>
+      <div class="col-md-3 text-md-end">
+        <button type="button" class="btn btn-dark btn-sm fw-semibold" data-bs-toggle="modal" data-bs-target="#addDealModal">
+          <i class="bi bi-plus-circle me-1"></i> Log Live Sales Deal
+        </button>
+      </div>
+    </form>
+  </div>
+
+  <!-- KPI Cards Row -->
+  <div class="row g-3 mb-4">
+    <div class="col-sm-6 col-lg-3">
+      <div class="kpi-card">
+        <div class="small text-muted fw-semibold">Closed-Won Revenue</div>
+        <div class="h3 fw-bold text-primary mb-0">₹{{ "%.2f"|format(kpi_sales.won_revenue / 100000) }} L</div>
+        <div class="small text-secondary">{{ kpi_sales.total_deals }} Total Deals Tracked</div>
+      </div>
+    </div>
+    <div class="col-sm-6 col-lg-3">
+      <div class="kpi-card">
+        <div class="small text-muted fw-semibold">Deal Conversion Rate</div>
+        <div class="h3 fw-bold text-success mb-0">{{ kpi_sales.conversion_rate }}%</div>
+        <div class="small text-secondary">Filtered Region / Segment Win %</div>
+      </div>
+    </div>
+    <div class="col-sm-6 col-lg-3">
+      <div class="kpi-card">
+        <div class="small text-muted fw-semibold">Customer Churn Rate</div>
+        <div class="h3 fw-bold text-danger mb-0">{{ kpi_ops.churn_rate }}%</div>
+        <div class="small text-secondary">{{ kpi_ops.total_customers }} Active &amp; Churned Accounts</div>
+      </div>
+    </div>
+    <div class="col-sm-6 col-lg-3">
+      <div class="kpi-card">
+        <div class="small text-muted fw-semibold">Avg Support Resolution</div>
+        <div class="h3 fw-bold text-dark mb-0">{{ kpi_ops.avg_resolution_hrs }} hrs</div>
+        <div class="small text-secondary">{{ kpi_ops.total_tickets }} Tickets ({{ kpi_ops.sla_breach_pct }}% SLA Breach)</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Charts Row -->
+  <div class="row g-4 mb-4">
+    <div class="col-lg-7">
+      <div class="panel-card h-100">
+        <h2 class="h6 fw-bold mb-3">Monthly Closed-Won Revenue Trend (₹ Lakhs)</h2>
+        <canvas id="revenueChart" height="125"></canvas>
+      </div>
+    </div>
+    <div class="col-lg-5">
+      <div class="panel-card h-100">
+        <h2 class="h6 fw-bold mb-3">Regional Revenue &amp; Conversion Rate</h2>
+        <canvas id="regionChart" height="165"></canvas>
+      </div>
+    </div>
+  </div>
+
+  <!-- Churn & Operations Table -->
+  <div class="row g-4">
+    <div class="col-lg-4">
+      <div class="panel-card h-100">
+        <h2 class="h6 fw-bold mb-3">Churn &amp; Resolution by Plan Tier</h2>
+        <table class="table table-sm align-middle">
+          <thead class="table-light">
+            <tr>
+              <th>Plan</th>
+              <th>Accounts</th>
+              <th>Churn %</th>
+              <th>Avg MTTR</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in churn_by_plan %}
+            <tr>
+              <td class="fw-semibold">{{ row.plan_tier }}</td>
+              <td>{{ row.customers }}</td>
+              <td><span class="badge bg-danger-subtle text-danger">{{ row.churn_pct }}%</span></td>
+              <td>{{ row.avg_res_hrs }}h</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="col-lg-8">
+      <div class="panel-card h-100">
+        <h2 class="h6 fw-bold mb-3">Customer Health View (SQLite View: <code>vw_customer_health</code>)</h2>
+        <div class="table-responsive">
+          <table class="table table-sm table-hover align-middle">
+            <thead class="table-light">
+              <tr>
+                <th>Customer</th>
+                <th>Region</th>
+                <th>Plan</th>
+                <th>Won Revenue</th>
+                <th>Tickets</th>
+                <th>Avg MTTR</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for acc in top_accounts %}
+              <tr>
+                <td class="fw-semibold">{{ acc.company_name }} <span class="text-muted small">({{ acc.customer_id }})</span></td>
+                <td>{{ acc.region }}</td>
+                <td>{{ acc.plan_tier }}</td>
+                <td class="fw-bold text-primary">₹{{ "{:,.0f}".format(acc.total_won_revenue) }}</td>
+                <td>{{ acc.total_tickets }}</td>
+                <td>{{ acc.avg_resolution_hrs }}h</td>
+                <td>
+                  {% if acc.is_churned %}
+                    <span class="badge bg-danger">Churned</span>
+                  {% else %}
+                    <span class="badge bg-success">Active</span>
+                  {% endif %}
+                </td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Add Deal Modal (Writes directly to SQLite DB) -->
+<div class="modal fade" id="addDealModal" tabindex="-1">
+  <div class="modal-dialog">
+    <form method="POST" action="{{ url_for('add_deal') }}" class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title fw-bold">Log New Sales Deal (Live SQLite Insert)</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <div class="mb-3">
+          <label class="form-label small fw-semibold">Customer</label>
+          <select name="customer_id" class="form-select" required>
+            {% for c in customers_list %}
+              <option value="{{ c.customer_id }}">{{ c.customer_id }} - {{ c.company_name }} ({{ c.region }} / {{ c.plan_tier }})</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="mb-3">
+          <label class="form-label small fw-semibold">Deal Stage</label>
+          <select name="stage" class="form-select">
+            <option value="Closed Won" selected>Closed Won</option>
+            <option value="Negotiation">Negotiation</option>
+            <option value="Proposal Sent">Proposal Sent</option>
+            <option value="Closed Lost">Closed Lost</option>
+          </select>
+        </div>
+        <div class="mb-3">
+          <label class="form-label small fw-semibold">Deal Value (INR)</label>
+          <input type="number" name="deal_value_inr" class="form-control" value="120000" min="1000" required />
+        </div>
+        <div class="mb-2">
+          <label class="form-label small fw-semibold">Deal Date</label>
+          <input type="date" name="deal_date" class="form-control" value="2026-12-14" required />
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="submit" class="btn btn-primary fw-semibold">Save to Database</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
+<script>
+  const monthlyData = {{ monthly_trend | tojson }};
+  const regionalData = {{ regional_perf | tojson }};
+
+  new Chart(document.getElementById('revenueChart'), {
+    type: 'line',
+    data: {
+      labels: monthlyData.map(d => d.deal_month),
+      datasets: [{
+        label: 'Closed-Won Revenue (₹ Lakhs)',
+        data: monthlyData.map(d => d.won_lakhs),
+        borderColor: '#2563eb',
+        backgroundColor: 'rgba(37, 99, 235, 0.14)',
+        fill: true,
+        tension: 0.3
+      }]
+    },
+    options: { responsive: true, plugins: { legend: { display: false } } }
+  });
+
+  new Chart(document.getElementById('regionChart'), {
+    type: 'bar',
+    data: {
+      labels: regionalData.map(d => d.region),
+      datasets: [{
+        label: 'Won Revenue (₹ Lakhs)',
+        data: regionalData.map(d => d.won_lakhs),
+        backgroundColor: ['#1e3a8a', '#2563eb', '#3b82f6', '#60a5fa']
+      }]
+    },
+    options: { responsive: true, plugins: { legend: { display: false } } }
+  });
+</script>
+</body>
+</html>
